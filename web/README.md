@@ -158,3 +158,13 @@ If a model still fails on a phone, the error is saved with the prediction
   `category_embeddings.json`. "Other" is deliberately not in the list.
 - If the model can't load (offline, very old browser), the garment type is
   simply left for you to choose.
+
+## Stats page
+
+`stats.html` shows charts of how the models are doing: correct / wrong /
+crashed per model version, the garment-type confusion grid, crash causes,
+accuracy per day, and what has been tagged. It reads one database function,
+`smarttag_stats()`, which returns totals only (never single rows), so the
+prediction table stays private. Set it up once by running
+`supabase/stats.sql` in the Supabase SQL Editor. `stats.html?demo` shows the
+page with made-up numbers.

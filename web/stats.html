@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Smart Tag · Model results</title>
+  <meta name="theme-color" content="#ffffff">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Work+Sans:wght@400;500;600;800&display=swap">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="stats.css">
+</head>
+<body class="stats">
+  <header>
+    <a href="./" class="wordmark-link"><h1 class="wordmark" aria-label="Smart Tag">smart<br>tag</h1></a>
+    <p class="sub">Model results, live from the garments tagged so far</p>
+  </header>
+
+  <main>
+    <p id="status" class="hint">Loading…</p>
+
+    <div id="content" hidden>
+      <!-- Headline numbers -->
+      <section class="block">
+        <div class="kpis" id="kpis"></div>
+      </section>
+
+      <!-- 1. Every model version -->
+      <section class="block">
+        <span class="num">Accuracy</span>
+        <h2>How each model version did</h2>
+        <p class="hint">Every guess, checked against what was saved after review.
+          A new version is a changed model, prompt or setting.</p>
+        <div class="legend" id="outcome-legend"></div>
+        <div id="versions"></div>
+        <details class="table-view"><summary>Show as table</summary><div id="versions-table"></div></details>
+      </section>
+
+      <!-- 2. Garment type confusion -->
+      <section class="block">
+        <span class="num">Garment type</span>
+        <h2>What it guessed vs what it was</h2>
+        <p class="hint" id="confusion-sub"></p>
+        <div id="confusion"></div>
+        <details class="table-view"><summary>Show as table</summary><div id="confusion-table"></div></details>
+      </section>
+
+      <!-- 3. Crashes -->
+      <section class="block">
+        <span class="num">Crashes</span>
+        <h2>Why a model failed to run</h2>
+        <p class="hint">Times a model crashed on the phone instead of giving an answer, all versions.</p>
+        <div id="crashes"></div>
+        <details class="table-view"><summary>Show as table</summary><div id="crashes-table"></div></details>
+      </section>
+
+      <!-- 4. Trend -->
+      <section class="block">
+        <span class="num">Over time</span>
+        <h2>Share correct, day by day</h2>
+        <p class="hint">All versions together, per model.</p>
+        <div class="legend" id="trend-legend"></div>
+        <div id="trend"></div>
+        <details class="table-view"><summary>Show as table</summary><div id="trend-table"></div></details>
+      </section>
+
+      <!-- 5. What was tagged -->
+      <section class="block">
+        <span class="num">Collection</span>
+        <h2>What has been tagged</h2>
+        <h3>Garment types</h3>
+        <div id="categories"></div>
+        <h3>Fibres</h3>
+        <p class="hint">In garment equivalents: a 60% cotton, 40% polyester shirt adds 0.6 to cotton and 0.4 to polyester.</p>
+        <div id="fibres"></div>
+        <details class="table-view"><summary>Show as table</summary><div id="collection-table"></div></details>
+      </section>
+
+      <p class="hint" id="updated"></p>
+    </div>
+  </main>
+
+  <div id="tooltip" class="tooltip" role="status" hidden></div>
+  <script type="module" src="stats.js"></script>
+</body>
+</html>

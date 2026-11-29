@@ -184,3 +184,4 @@ summary { cursor: pointer; text-decoration: underline; text-underline-offset: 4p
   .pulse { animation: pulse 1.6s ease-in-out infinite; }
   @keyframes pulse { 0%, 100% { transform: scale(0.88); opacity: 0.5; } 50% { transform: scale(1.04); opacity: 1; } }
 }
+.stats-link { margin-top: 40px; font-size: 17px; }

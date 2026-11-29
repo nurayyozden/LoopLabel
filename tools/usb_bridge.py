@@ -39,6 +39,8 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parent.parent
 POLL_SECONDS = 3
+OFFLINE_POLL_SECONDS = 15   # while Supabase can't be reached
+OFFLINE_REMINDER_SECONDS = 60
 BAUD = 115200
 
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -75,8 +77,19 @@ class Supabase:
                 "Prefer": "return=representation",
             },
         )
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            return json.loads(resp.read() or "null")
+        # The Mac's built-in Python (old LibreSSL) now and then drops a
+        # secure connection mid-handshake ("EOF occurred in violation of
+        # protocol"). A second try a moment later almost always works.
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    return json.loads(resp.read() or "null")
+            except urllib.error.HTTPError:
+                raise  # Supabase answered; trying again won't change that
+            except (urllib.error.URLError, OSError):
+                if attempt == 2:
+                    raise
+                time.sleep(1 + attempt)
 
     def next_job(self):
         """Returns (clothing_id, record) for the oldest pending garment, or None."""
@@ -211,6 +224,8 @@ def main():
     to_mark = []         # (clothing_id, uid) written to tags, not yet saved
     confirmed = set()    # clothing_ids already queued: the ESP32 confirms 3 times
     next_poll = 0.0
+    offline_since = 0.0  # when Supabase stopped answering (0 = online)
+    last_reminder = 0.0
     buf = b""
 
     try:
@@ -245,7 +260,7 @@ def main():
 
             if time.time() < next_poll:
                 continue
-            next_poll = time.time() + POLL_SECONDS
+            next_poll = time.time() + (OFFLINE_POLL_SECONDS if offline_since else POLL_SECONDS)
 
             try:
                 # ---- Save written tags first, so they aren't sent again
@@ -292,12 +307,26 @@ def main():
                     print(f"[bridge] sent garment {job[0][:8]} to the ESP32" if job
                           else "[bridge] no garments waiting for a tag")
                     sent = want
+                if offline_since:
+                    print(f"[bridge] Supabase connection back after "
+                          f"{int(time.time() - offline_since)} s. Carrying on.")
+                    offline_since = 0
             except (urllib.error.URLError, OSError, ValueError) as e:
                 if isinstance(e, serial.SerialException):
                     raise
-                print(f"[bridge] Supabase error, retrying: {e}")
+                now = time.time()
                 if isinstance(e, urllib.error.HTTPError):
+                    print(f"[bridge] Supabase error, retrying: {e}")
                     print(f"[bridge]   details: {e.read().decode(errors='replace')[:300]}")
+                elif not offline_since:
+                    offline_since = last_reminder = now
+                    print(f"[bridge] Can't reach Supabase ({e}). Nothing is lost: written "
+                          f"tags are kept and saved once it's back. Retrying every "
+                          f"{OFFLINE_POLL_SECONDS} s...")
+                elif now - last_reminder >= OFFLINE_REMINDER_SECONDS:
+                    last_reminder = now
+                    print(f"[bridge] still can't reach Supabase ({int(now - offline_since)} s). "
+                          "Check the Mac's internet connection.")
     except serial.SerialException:
         sys.exit("\nESP32 disconnected.")
     except KeyboardInterrupt:
