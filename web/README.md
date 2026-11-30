@@ -139,7 +139,13 @@ out of memory after a few garments. What keeps it in check:
   800 px thumbnails, not the full 12-megapixel photos.
 
 If a model still fails on a phone, the error is saved with the prediction
-(see above).
+(see above). When the phone runs out of memory, ONNX Runtime can't start
+("no available backend found ... Out of memory") and won't retry on that
+page, so both models fail for every later garment. The review step then
+asks for the details by hand, and the page reloads before the next garment.
+This happens most after iOS has closed and reopened the tab in the
+background (for example while the camera is open); closing the tab and
+opening the site in a new one frees the most memory.
 
 ## Notes and limits
 

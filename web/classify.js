@@ -39,11 +39,12 @@ function load() {
       CLIPVisionModelWithProjection.from_pretrained(MODEL_ID, { dtype: "q8", device: "wasm", progress_callback }),
       AutoProcessor.from_pretrained(MODEL_ID),
       fetch(new URL("category_embeddings.json", import.meta.url))
-        .then((r) => { if (!r.ok) throw new Error(`category_embeddings.json: ${r.status}`); return r.json(); }),
+        .then((r) => { if (!r.ok) throw new Error(`category_embeddings.json: ${r.status}`); return r.json(); })
+        // `version` names the prompts the embeddings were made from; it is
+        // saved with every prediction. Set as soon as the file arrives, so a
+        // crash while loading the model is logged under the same version.
+        .then((e) => { lastVersion = e.version || MODEL_ID; return e; }),
     ]);
-    // `version` names the prompts the embeddings were made from; it is saved
-    // with every prediction.
-    lastVersion = embeddings.version || MODEL_ID;
     return { model, processor, RawImage, categories: embeddings.categories, version: lastVersion };
   })();
   // A failed download shouldn't block a retry on the next garment.

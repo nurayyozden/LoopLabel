@@ -48,7 +48,15 @@ const state = {
   clothingId: null,
   channel: null,
   pollTimer: null,
+  // ONNX Runtime couldn't get memory. It remembers a failed start, so both
+  // models keep failing until the page is reloaded.
+  modelsOutOfMemory: false,
 };
+
+// "no available backend found. ERR: [wasm] RangeError: Out of memory"
+function isOutOfMemory(err) {
+  return /out of memory|no available backend/i.test(String(err?.message ?? err));
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -193,6 +201,7 @@ async function analyse() {
   } catch (err) {
     console.warn("Garment type detection failed", err);
     typeError = describeError(err, state.garmentFile);
+    if (isOutOfMemory(err)) state.modelsOutOfMemory = true;
   }
 
   if (state.labelFile) {
@@ -206,6 +215,7 @@ async function analyse() {
     } catch (err) {
       console.warn("Text recognition failed", err);
       labelError = describeError(err, state.labelFile);
+      if (isOutOfMemory(err)) state.modelsOutOfMemory = true;
     }
   }
 
@@ -218,6 +228,7 @@ async function analyse() {
   };
 
   setProgress(1, "Done");
+  $("memory-note").hidden = !state.modelsOutOfMemory;
   fillReview(colour, parsed, typeResult?.guesses ?? null);
   show("review");
 }
@@ -529,6 +540,9 @@ function resetPhotos() {
 }
 
 function newGarment() {
+  // A fresh page is the only way to get the models working again. The last
+  // garment is already saved, so nothing is lost.
+  if (state.modelsOutOfMemory) { location.reload(); return; }
   resetPhotos();
   show("garment");
 }
