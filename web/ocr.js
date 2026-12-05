@@ -71,10 +71,34 @@ export async function readLabel(file) {
   let service, canvas, result;
   try { service = await load(); } catch (e) { throw atStage(e, "loading the label reader"); }
   try { canvas = await toCanvas(file); } catch (e) { throw atStage(e, "preparing the photo"); }
-  try { result = await service.recognize(canvas); } catch (e) {
+  try { result = await recognizeOrThrow(service, canvas); } catch (e) {
     throw atStage(e, `reading the photo (${canvas.width}x${canvas.height})`);
   }
   return result.text || "";
+}
+
+// When reading the text lines fails (e.g. the phone runs out of memory), the
+// library only logs "Error during text recognition: ..." to the console and
+// returns no text, which would look like a label with nothing on it. This
+// catches that message and turns it back into an error, so the failure is
+// saved as a crash and the out-of-memory handling in app.js kicks in.
+async function recognizeOrThrow(service, canvas) {
+  let swallowed = null;
+  const consoleError = console.error;
+  console.error = (...args) => {
+    if (typeof args[0] === "string" && args[0].startsWith("Error during text recognition")) {
+      swallowed = args.length > 1 ? String(args[1]) : args[0];
+    }
+    consoleError.apply(console, args);
+  };
+  let result;
+  try {
+    result = await service.recognize(canvas);
+  } finally {
+    console.error = consoleError;
+  }
+  if (swallowed !== null) throw new Error(swallowed);
+  return result;
 }
 
 // Marks which step an error came from (saved with failed predictions, see
