@@ -1,4 +1,4 @@
-# Smart Tag website
+# LoopLabel website
 
 The phone side of the system. It photographs a garment and its care label,
 works out the garment type, colour and fibre composition, lets you correct them, and saves
@@ -170,7 +170,7 @@ opening the site in a new one frees the most memory.
 `stats.html` shows charts of how the models are doing: correct / wrong /
 crashed per model version, the garment-type confusion grid, crash causes,
 accuracy per day, and what has been tagged. It reads one database function,
-`smarttag_stats()`, which returns totals only (never single rows), so the
+`looplabel_stats()`, which returns totals only (never single rows), so the
 prediction table stays private. Set it up once by running
 `supabase/stats.sql` in the Supabase SQL Editor. `stats.html?demo` shows the
 page with made-up numbers.

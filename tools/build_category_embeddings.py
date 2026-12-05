@@ -16,7 +16,7 @@ Setup (once):
 Run:
     .venv/bin/python tools/build_category_embeddings.py
 
-The model files (about 250 MB) are downloaded to ~/.cache/smarttag the first
+The model files (about 250 MB) are downloaded to ~/.cache/looplabel the first
 time.
 """
 
@@ -31,7 +31,7 @@ from tokenizers import Tokenizer
 
 MODEL_ID = "Marqo/marqo-fashionCLIP"
 BASE_URL = f"https://huggingface.co/{MODEL_ID}/resolve/main"
-CACHE = Path.home() / ".cache" / "smarttag" / MODEL_ID.replace("/", "--")
+CACHE = Path.home() / ".cache" / "looplabel" / MODEL_ID.replace("/", "--")
 OUT = Path(__file__).resolve().parent.parent / "web" / "category_embeddings.json"
 
 CONTEXT_LENGTH = 77          # CLIP's fixed text length

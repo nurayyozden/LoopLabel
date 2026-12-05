@@ -1,6 +1,6 @@
 // Stats page: charts of how the models are doing, from live Supabase data.
 //
-// The numbers come from one database function, smarttag_stats()
+// The numbers come from one database function, looplabel_stats()
 // (supabase/stats.sql), which returns totals only. The page never reads the
 // prediction rows themselves. Charts are plain HTML/SVG, no chart library.
 //
@@ -45,7 +45,7 @@ async function main() {
     }
   } catch (err) {
     console.error(err);
-    $("status").textContent = String(err.message || err).includes("smarttag_stats")
+    $("status").textContent = String(err.message || err).includes("looplabel_stats")
       ? "The stats function isn't set up yet: run supabase/stats.sql in the Supabase SQL Editor."
       : `Couldn't load the numbers: ${err.message || err}`;
     $("status").className = "error";
@@ -53,14 +53,14 @@ async function main() {
 }
 
 async function fetchStats() {
-  const res = await fetch(`${SUPABASE_URL.replace(/\/$/, "")}/rest/v1/rpc/smarttag_stats`, {
+  const res = await fetch(`${SUPABASE_URL.replace(/\/$/, "")}/rest/v1/rpc/looplabel_stats`, {
     method: "POST",
     headers: { apikey: SUPABASE_KEY, "Content-Type": "application/json" },
     body: "{}",
   });
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(res.status === 404 ? "smarttag_stats not found" : `${res.status} ${text.slice(0, 200)}`);
+    throw new Error(res.status === 404 ? "looplabel_stats not found" : `${res.status} ${text.slice(0, 200)}`);
   }
   return res.json();
 }

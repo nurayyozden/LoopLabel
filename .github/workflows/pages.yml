@@ -1,5 +1,5 @@
 # Publishes the web/ folder to GitHub Pages:
-#   https://nurayyozden.github.io/SmartTag/
+#   https://nurayyozden.github.io/LoopLabel/
 # Runs on every push to main that changes web/, or manually from the Actions tab
 # (Actions -> "Deploy website to GitHub Pages" in the left sidebar -> Run workflow).
 #

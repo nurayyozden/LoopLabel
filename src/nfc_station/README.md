@@ -6,9 +6,10 @@ One ESP32 + PN532 firmware with two modes:
 | --- | --- |
 | **WRITE** (start-up default) | Picks the oldest garment the website saved (`tag_status = 'pending'`), writes its compact record to a blank NTAG, reads it back, then sets `tag_status = 'written'` and `tag_uid`. The website then shows "Tag written ✓". |
 | **SORT** | Same as `src/nfc_reader`: reads a tag and tilts the platform LEFT / RIGHT / LEVEL. |
+| **TEST** | Checks reading range: tries to read the tag twice a second and prints `OK` (data read), `ID` (tag found, data not read) or `--` (no tag). No servo, and one tag can be read again and again, e.g. to test through the box's wood. |
 
-Switch modes with the **BOOT** button on the board, or type `w` / `s` in the
-serial monitor (115200 baud).
+Switch between WRITE and SORT with the **BOOT** button on the board, or type
+`w` / `s` / `t` in the serial monitor or the USB bridge (115200 baud).
 
 ## Files
 

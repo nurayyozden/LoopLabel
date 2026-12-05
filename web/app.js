@@ -1,4 +1,4 @@
-// Smart Tag website: photo -> analysis -> review -> save -> wait for station.
+// LoopLabel website: photo -> analysis -> review -> save -> wait for station.
 //
 // Flow
 //   1. Garment photo  -> dominant colour (analysis.js)

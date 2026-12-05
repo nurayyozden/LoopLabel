@@ -9,7 +9,10 @@
 -- Run it once in the Supabase SQL Editor. Running it again is safe: it
 -- replaces the function. It changes no data.
 
-create or replace function public.smarttag_stats()
+-- The project used to be called Smart Tag; remove the old function's name.
+drop function if exists public.smarttag_stats();
+
+create or replace function public.looplabel_stats()
 returns jsonb
 language sql
 stable
@@ -100,5 +103,5 @@ select jsonb_build_object(
 $$;
 
 -- Only this function is opened up, not the tables behind it.
-revoke all on function public.smarttag_stats() from public;
-grant execute on function public.smarttag_stats() to anon, authenticated;
+revoke all on function public.looplabel_stats() from public;
+grant execute on function public.looplabel_stats() to anon, authenticated;

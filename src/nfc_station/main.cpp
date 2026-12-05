@@ -1,4 +1,4 @@
-// Smart Tag NFC station: one ESP32 + PN532, two modes.
+// LoopLabel NFC station: one ESP32 + PN532, two modes.
 //
 //   WRITE mode (tagging station)
 //     Gets the oldest garment saved by the website (tag_status =
@@ -20,9 +20,15 @@
 //     tag, decides LEFT / RIGHT / LEVEL from the sort rule, and tilts the
 //     MG996R platform.
 //
-// Switching mode: press the BOOT button on the ESP32 board, or type
-//   w  (write)  /  s  (sort)  + Enter in the serial monitor / bridge.
-// The blue on-board LED shows the mode: on = WRITE, off = SORT.
+//   TEST mode (reading range, e.g. through the box's wood)
+//     Tries to read the tag twice a second and prints the result of every
+//     try. No servo, and the same tag counts every time, so one tag can be
+//     moved further away until the reads stop.
+//
+// Switching mode: press the BOOT button on the ESP32 board (WRITE <-> SORT),
+// or type  w  (write)  /  s  (sort)  /  t  (test)  + Enter in the serial
+// monitor / bridge. The blue on-board LED shows the mode: on = WRITE,
+// off = SORT, blinking = TEST.
 //
 // Wiring is unchanged from nfc_reader: PN532 on I2C (GPIO21 SDA, GPIO22
 // SCL), servo signal on GPIO13.
@@ -43,7 +49,7 @@
 #define MODE_LED_PIN 2     // the blue on-board LED: on = WRITE, off = SORT
 
 // ---- Settings ---------------------------------------------------
-enum Mode { MODE_WRITE, MODE_SORT };
+enum Mode { MODE_WRITE, MODE_SORT, MODE_TEST };
 const Mode START_MODE = MODE_WRITE;
 
 // Write mode
@@ -63,7 +69,10 @@ const unsigned long TILT_HOLD_MS = 1500;
 const int SINGLE_FIBRE_MIN_PCT = 95;
 const char* DARK_COLOURS[] = { "BLK", "NVY", "BRN", "GRY", "BLU" };
 
-// Both modes
+// Test mode
+const unsigned long TEST_EVERY_MS = 500;  // one read attempt this often
+
+// All modes
 const unsigned long TAG_GONE_MS = 1000;  // tag must be away this long before it counts again
 // -----------------------------------------------------------------
 
@@ -115,6 +124,10 @@ void initNFC() {
     nfc.begin();
     if (nfc.getFirmwareVersion()) {
       nfc.SAMConfig();
+      // By default the PN532 keeps searching until a tag appears, so each
+      // look with no tag took about 2 s. A few tries then "no tag" makes
+      // every look quick, and a tag on the reader is still found at once.
+      nfc.setPassiveActivationRetries(0x10);
       Serial.println("NFC ready");
       return;
     }
@@ -151,6 +164,12 @@ void announceMode() {
   if (mode == MODE_WRITE) {
     Serial.println("\n=== WRITE mode: writing tags for garments saved on the website ===");
     pollNow = true;
+  } else if (mode == MODE_TEST) {
+    Serial.println("\n=== TEST mode: reading the tag twice a second. Move it away until the reads stop. ===\n"
+                   "  OK   = tag found and its data read\n"
+                   "  ID   = tag found, but its data couldn't be read (on the edge of range)\n"
+                   "  --   = no tag\n"
+                   "Type w or s to leave TEST mode.");
   } else {
     Serial.printf("\n=== SORT mode: sorting by %s. Tap a tag. ===\n",
                   SORT_BY == SORT_FIBRE ? "fibre" : "colour");
@@ -170,6 +189,7 @@ Mode handleLine(String line, Mode wanted) {
   line.trim();
   if (line.equalsIgnoreCase("w")) return MODE_WRITE;
   if (line.equalsIgnoreCase("s")) return MODE_SORT;
+  if (line.equalsIgnoreCase("t")) return MODE_TEST;
 
   if (!USE_WIFI && line.startsWith("JOB ")) {
     int space = line.indexOf(' ', 4);
@@ -446,6 +466,37 @@ void loopSort() {
   lastSeenMs = millis();  // don't re-sort straight away if it's still on the platform
 }
 
+// ---- TEST mode -----------------------------------------------------
+
+void loopTest() {
+  static unsigned long lastTryMs = 0;
+  static int lastResult = -1;  // 0 = no tag, 1 = ID only, 2 = OK
+  static int streak = 0;
+  if (millis() - lastTryMs < TEST_EVERY_MS) return;
+  lastTryMs = millis();
+  digitalWrite(MODE_LED_PIN, !digitalRead(MODE_LED_PIN));  // blink
+
+  uint8_t uid[7];
+  uint8_t uidLen;
+  String text;
+  int result = 0;
+  if (nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &uidLen, 100)) {
+    result = ntag::readText(nfc, text, false) ? 2 : 1;
+  }
+  streak = (result == lastResult) ? streak + 1 : 1;
+  lastResult = result;
+
+  if (result == 2) {
+    Serial.printf("  OK   %s  %s  (%d in a row)\n",
+                  ntag::uidToString(uid, uidLen).c_str(), text.c_str(), streak);
+  } else if (result == 1) {
+    Serial.printf("  ID   %s  data not read  (%d in a row)\n",
+                  ntag::uidToString(uid, uidLen).c_str(), streak);
+  } else {
+    Serial.printf("  --   no tag  (%d in a row)\n", streak);
+  }
+}
+
 // ---- Main ----------------------------------------------------------
 
 void setup() {
@@ -470,5 +521,6 @@ void setup() {
 void loop() {
   checkModeInput();
   if (mode == MODE_WRITE) loopWrite();
+  else if (mode == MODE_TEST) loopTest();
   else loopSort();
 }
