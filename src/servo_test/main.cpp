@@ -1,16 +1,20 @@
-// Servo calibration: move the MG996R from the serial monitor to find the
-// platform's LEVEL, LEFT and RIGHT angles. Then copy them into
-// ANGLE_LEVEL / ANGLE_LEFT / ANGLE_RIGHT in src/nfc_station/main.cpp.
+// Servo test: move the MG996R from the serial monitor to find the angle at
+// which the platform is level (the baseline), and try the tilts. Then copy
+// the two numbers it prints into ANGLE_LEVEL / TILT_DEG in
+// src/nfc_station/main.cpp.
 //
-// Upload with:  pio run -e servo_test -t upload   then open the monitor.
+// Upload with:  pio run -e servo_test -t upload
+// Monitor with: pio device monitor -e servo_test
 // Type a command and press Enter:
 //   90        go to 90 degrees (any number 0-180)
 //   +  /  -   nudge 1 degree
-//   c         centre (90)
-//   l  /  r   go to the current LEFT / RIGHT test angles
-//   L  /  R   save the current angle as LEFT / RIGHT
+//   +10 / -10 move by that many degrees
+//   V         save the current angle as LEVEL (the baseline)
+//   v         go to LEVEL
+//   l  /  r   go to LEFT / RIGHT (LEVEL -/+ the tilt)
+//   t40       set the tilt to 40 degrees each way (any number 1-90)
 //   s         sweep left -> level -> right -> level, 3 times
-//   ?         show this help and the saved angles
+//   ?         show this help and the numbers for main.cpp
 //
 // Moves are slowed to 1 degree every 12 ms so a cardboard or printed
 // platform isn't jerked around.
@@ -22,8 +26,11 @@
 
 Servo servo;
 int current = 90;
-int leftAngle = 60;    // 30 degrees each way to start with (the printed design's limit)
-int rightAngle = 120;
+int levelAngle = 90;   // the baseline: platform flat
+int tilt = 28;         // degrees either side of level, as in nfc_station
+
+int leftAngle()  { return constrain(levelAngle - tilt, 0, 180); }
+int rightAngle() { return constrain(levelAngle + tilt, 0, 180); }
 
 void moveTo(int target) {
   target = constrain(target, 0, 180);
@@ -38,8 +45,11 @@ void moveTo(int target) {
 
 void help() {
   Serial.println();
-  Serial.println("Servo calibration. Commands: <0-180>, +, -, c, l, r, L, R, s, ?");
-  Serial.printf("Current %d | LEFT %d | LEVEL 90 | RIGHT %d\n", current, leftAngle, rightAngle);
+  Serial.println("Servo test. Commands: <0-180>, +, -, V, v, l, r, t<deg>, s, ?");
+  Serial.printf("Current %d | LEFT %d | LEVEL %d | RIGHT %d\n",
+                current, leftAngle(), levelAngle, rightAngle());
+  Serial.printf("For src/nfc_station/main.cpp:  ANGLE_LEVEL = %d;  TILT_DEG = %d;\n",
+                levelAngle, tilt);
 }
 
 void setup() {
@@ -51,38 +61,52 @@ void setup() {
   help();
 }
 
-void loop() {
-  if (!Serial.available()) return;
-  String cmd = Serial.readStringUntil('\n');
-  cmd.trim();
-  if (cmd.length() == 0) return;
-
+// Runs one typed command.
+void handle(String cmd) {
   if (isDigit(cmd[0])) {
     moveTo(cmd.toInt());
-  } else if (cmd == "+") {
-    moveTo(current + 1);
-  } else if (cmd == "-") {
-    moveTo(current - 1);
-  } else if (cmd == "c") {
-    moveTo(90);
+  } else if (cmd[0] == '+' || cmd[0] == '-') {
+    int by = (cmd.length() > 1) ? cmd.substring(1).toInt() : 1;
+    moveTo(current + (cmd[0] == '+' ? by : -by));
+  } else if (cmd == "V") {
+    levelAngle = current;
+    Serial.printf("LEVEL saved as %d (LEFT %d, RIGHT %d)\n", levelAngle, leftAngle(), rightAngle());
+    Serial.printf("For src/nfc_station/main.cpp:  ANGLE_LEVEL = %d;  TILT_DEG = %d;\n",
+                  levelAngle, tilt);
+  } else if (cmd == "v") {
+    moveTo(levelAngle);
   } else if (cmd == "l") {
-    moveTo(leftAngle);
+    moveTo(leftAngle());
   } else if (cmd == "r") {
-    moveTo(rightAngle);
-  } else if (cmd == "L") {
-    leftAngle = current;
-    Serial.printf("LEFT saved as %d\n", leftAngle);
-  } else if (cmd == "R") {
-    rightAngle = current;
-    Serial.printf("RIGHT saved as %d\n", rightAngle);
+    moveTo(rightAngle());
+  } else if (cmd[0] == 't' && cmd.length() > 1) {
+    tilt = constrain(cmd.substring(1).toInt(), 1, 90);
+    Serial.printf("Tilt %d each way (LEFT %d, RIGHT %d)\n", tilt, leftAngle(), rightAngle());
   } else if (cmd == "s") {
     for (int i = 0; i < 3; i++) {
-      moveTo(leftAngle);  delay(800);
-      moveTo(90);         delay(500);
-      moveTo(rightAngle); delay(800);
-      moveTo(90);         delay(500);
+      moveTo(leftAngle());  delay(800);
+      moveTo(levelAngle);   delay(500);
+      moveTo(rightAngle()); delay(800);
+      moveTo(levelAngle);   delay(500);
     }
   } else {
+    Serial.printf("Unknown command \"%s\"\n", cmd.c_str());
     help();
+  }
+}
+
+// Collects typed characters into a line. Accepts Enter as \n, \r or both,
+// and ignores any other invisible characters the terminal sends.
+void loop() {
+  static String line;
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c == '\n' || c == '\r') {
+      line.trim();
+      if (line.length()) handle(line);
+      line = "";
+    } else if (isPrintable(c) && line.length() < 20) {
+      line += c;
+    }
   }
 }

@@ -16,9 +16,9 @@
 //       true:  Wi-Fi. The ESP32 talks to Supabase itself (secrets.h).
 //
 //   SORT mode (sorting machine)
-//     Same behaviour as src/nfc_reader: reads the record from a tapped
-//     tag, decides LEFT / RIGHT / LEVEL from the sort rule, and tilts the
-//     MG996R platform.
+//     Reads the record from a tapped tag and tilts the MG996R platform:
+//     RIGHT if the garment is feedstock for mechanical recycling, LEFT if
+//     not, LEVEL if the tag can't be read or the composition is unknown.
 //
 //   TEST mode (reading range, e.g. through the box's wood)
 //     Tries to read the tag twice a second and prints the result of every
@@ -57,17 +57,25 @@ const bool USE_WIFI = false;          // false = jobs come over USB from tools/u
 const unsigned long POLL_MS = 3000;   // how often to check Supabase for new garments
 const bool ALLOW_OVERWRITE = true;    // false = refuse tags that already hold another garment
 
-// Sort mode (same as nfc_reader)
-enum SortBy { SORT_FIBRE, SORT_COLOUR };
-const SortBy SORT_BY = SORT_FIBRE;
+// Sort mode. Mechanical recycling accepts monocolour garments (any colour
+// but MLT) made of at least one of these fibres -> RIGHT; anything else ->
+// LEFT. Removable disruptors (zips, buttons) are also required, but aren't
+// recorded: they're assumed removed by hand before sorting.
+struct FibreMin { const char* code; int minPct; };
+const FibreMin MECHANICAL_FIBRES[] = { { "CO", 80 }, { "PAN", 95 }, { "WO", 80 } };
 
+// LEVEL is the servo angle at which the platform is flat: find it with
+// src/servo_test (type angles until it's level, then V). LEFT and RIGHT are
+// TILT_DEG either side of it, so changing the baseline is one number.
 const int ANGLE_LEVEL = 90;
-const int ANGLE_LEFT  = 50;
-const int ANGLE_RIGHT = 130;
+const int TILT_DEG    = 28;
+const int ANGLE_LEFT  = ANGLE_LEVEL - TILT_DEG;
+const int ANGLE_RIGHT = ANGLE_LEVEL + TILT_DEG;
+static_assert(ANGLE_LEFT >= 0 && ANGLE_RIGHT <= 180,
+              "ANGLE_LEVEL leaves no room to tilt TILT_DEG each way (servo range is 0-180): "
+              "re-mount the servo horn so the platform is flat nearer 90");
 const unsigned long TILT_HOLD_MS = 1500;
 
-const int SINGLE_FIBRE_MIN_PCT = 95;
-const char* DARK_COLOURS[] = { "BLK", "NVY", "BRN", "GRY", "BLU" };
 
 // Test mode
 const unsigned long TEST_EVERY_MS = 500;  // one read attempt this often
@@ -171,8 +179,7 @@ void announceMode() {
                    "  --   = no tag\n"
                    "Type w or s to leave TEST mode.");
   } else {
-    Serial.printf("\n=== SORT mode: sorting by %s. Tap a tag. ===\n",
-                  SORT_BY == SORT_FIBRE ? "fibre" : "colour");
+    Serial.println("\n=== SORT mode: RIGHT = mechanical recycling feedstock, LEFT = not. Tap a tag. ===");
   }
 }
 
@@ -239,6 +246,10 @@ void checkModeInput() {
       return;
     }
     mode = wanted;
+    // In SORT and TEST, a tag already on the reader counts straight away.
+    // WRITE keeps the debounce, so a tag left lying there is never
+    // overwritten with the next garment by accident.
+    if (mode != MODE_WRITE) lastUidLen = 0;
     announceMode();
   }
 }
@@ -421,20 +432,34 @@ int maxFibrePct(const String& s) {
   return best;
 }
 
+// The percentage of one fibre in a record, e.g. 80 for "CO" in
+// "f":[["CO",80],["PES",20]], or 0 if it isn't there.
+int fibrePct(const String& s, const char* code) {
+  String key = String("[\"") + code + "\",";
+  int a = s.indexOf(key);
+  return (a < 0) ? 0 : s.substring(a + key.length()).toInt();
+}
+
 Decision decide(const String& text) {
-  if (SORT_BY == SORT_FIBRE) {
-    int pct = maxFibrePct(text);
-    if (pct < 0) { Serial.println("  fibre: unknown"); return STAY_LEVEL; }
-    Serial.printf("  fibre: largest share %d%%\n", pct);
-    return (pct >= SINGLE_FIBRE_MIN_PCT) ? GO_LEFT : GO_RIGHT;
-  }
   String col = jsonString(text, "col");
-  if (col.length() == 0) { Serial.println("  colour: unknown"); return STAY_LEVEL; }
-  Serial.printf("  colour: %s\n", col.c_str());
-  for (const char* dark : DARK_COLOURS) {
-    if (col.equalsIgnoreCase(dark)) return GO_LEFT;
+  if (col.equalsIgnoreCase("MLT")) {
+    Serial.println("  colour: multicoloured -> not suitable");
+    return GO_LEFT;
   }
-  return GO_RIGHT;
+  if (col.length()) Serial.printf("  colour: %s (monocolour)\n", col.c_str());
+  if (maxFibrePct(text) < 0) {
+    Serial.println("  fibre: unknown");
+    return STAY_LEVEL;
+  }
+  for (const FibreMin& f : MECHANICAL_FIBRES) {
+    int pct = fibrePct(text, f.code);
+    if (pct >= f.minPct) {
+      Serial.printf("  fibre: %s %d%% (needs %d%%) -> suitable\n", f.code, pct, f.minPct);
+      return col.length() ? GO_RIGHT : STAY_LEVEL;
+    }
+  }
+  Serial.println("  fibre: below 80% cotton / 95% acrylic / 80% wool -> not suitable");
+  return GO_LEFT;
 }
 
 void tilt(Decision d) {
@@ -449,20 +474,45 @@ void tilt(Decision d) {
   servo.write(ANGLE_LEVEL);
 }
 
+// Tells the bridge about a sort, which it saves in Supabase's sort_log:
+//   @SORTED <n> <tag uid> <garment id or -> <left|right|level> <rule_id> <read ok 1/0>
+// rule_id matches the sort_rule table: 7 = feedstock (right), 8 = not
+// (left); 0 = no rule (platform stayed level). Sent three times
+// like @WROTE, because characters can get lost on the cable; <n> lets the
+// bridge keep only one copy.
+void reportSort(const String& uid, const String& garmentId, Decision d, bool readOk) {
+  static unsigned long n = 0;
+  n++;
+  int rule = (d == GO_RIGHT) ? 7 : (d == GO_LEFT) ? 8 : 0;
+  const char* dir = (d == GO_LEFT) ? "left" : (d == GO_RIGHT) ? "right" : "level";
+  Serial.flush();
+  delay(50);
+  for (int i = 0; i < 3; i++) {
+    Serial.printf("@SORTED %lu %s %s %s %d %d\n", n, uid.c_str(),
+                  garmentId.length() ? garmentId.c_str() : "-", dir, rule, readOk ? 1 : 0);
+    Serial.flush();
+    delay(30);
+  }
+}
+
 void loopSort() {
   uint8_t uid[7];
   uint8_t uidLen;
   if (!newTag(uid, uidLen)) return;
 
-  Serial.printf("Tag %s\n", ntag::uidToString(uid, uidLen).c_str());
+  String uidStr = ntag::uidToString(uid, uidLen);
+  Serial.printf("Tag %s\n", uidStr.c_str());
 
   String text;
   if (!ntag::readText(nfc, text)) {
+    reportSort(uidStr, "", STAY_LEVEL, false);
     tilt(STAY_LEVEL);
     return;
   }
   Serial.printf("  data: %s\n", text.c_str());
-  tilt(decide(text));
+  Decision d = decide(text);
+  reportSort(uidStr, recordId(text), d, true);
+  tilt(d);
   lastSeenMs = millis();  // don't re-sort straight away if it's still on the platform
 }
 
@@ -513,7 +563,7 @@ void setup() {
   if (USE_WIFI) initWiFi();
   else Serial.println("USB mode: jobs come from tools/usb_bridge.py");
 
-  Serial.println("Press BOOT or type w / s to switch between WRITE and SORT mode.");
+  Serial.println("Press BOOT or type w / s / t to switch between WRITE, SORT and TEST mode.");
   announceMode();
   Serial.println("@READY");  // tells the bridge it can send the current job
 }

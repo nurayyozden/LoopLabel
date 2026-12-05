@@ -10,6 +10,9 @@ script runs on the laptop the ESP32 is plugged into and:
   4. sets tag_status = 'written' and tag_uid, so the website shows
      "Tag written".
 
+In SORT mode it also saves every sort in the sort_log table: the ESP32
+prints  @SORTED <n> <tag uid> <garment id> <left|right|level> <rule_id> <ok>.
+
 It also shows everything the ESP32 prints, so it replaces the serial
 monitor (close the PlatformIO monitor first: only one program can use the
 port). Type  w  or  s  + Enter to switch the station between WRITE and SORT.
@@ -45,6 +48,9 @@ BAUD = 115200
 
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 TAG_UID_RE = re.compile(r"(?:[0-9A-F]{2}:){3,9}[0-9A-F]{2}")
+# Only intact copies are used; the ESP32 sends each line three times.
+SORTED_RE = re.compile(
+    r"@SORTED (\d+) ((?:[0-9A-F]{2}:){3,9}[0-9A-F]{2}) ([0-9a-f]{8}|-) (left|right|level) (\d+) ([01])")
 
 
 # ---------------------------------------------------------------
@@ -120,6 +126,26 @@ class Supabase:
         return bool(rows)
 
 
+    def find_garment(self, short_id):
+        """The full clothing_id for the 8-character id written on a tag, or
+        None if no garment (or more than one) starts with it."""
+        rows = self._request(
+            "GET",
+            f"clothing?select=clothing_id"
+            f"&clothing_id=gte.{short_id}-0000-0000-0000-000000000000"
+            f"&clothing_id=lte.{short_id}-ffff-ffff-ffff-ffffffffffff&limit=2",
+        )
+        return rows[0]["clothing_id"] if rows and len(rows) == 1 else None
+
+    def log_sort(self, clothing_id, rule_id, decision, read_ok):
+        self._request("POST", "sort_log", {
+            "clothing_id": clothing_id,
+            "rule_id": rule_id or None,  # 0 = no rule (stayed level)
+            "decision": decision,
+            "read_ok": read_ok,
+        })
+
+
 def build_record(row):
     """Same text as buildTagRecord() in web/analysis.js, e.g.
     {"id":"a81f2c3d","cat":3,"col":"BLU","f":[["CO",60],["PES",40]]}"""
@@ -165,7 +191,10 @@ def parse_wrote(line):
     Returns (clothing_id or None, tag_uid or None) if the line looks like a
     write confirmation, otherwise None. A None part was too damaged to use."""
     parts = line.split()
-    if not parts or len(parts[0]) < 4 or not is_subsequence(parts[0], "@WROTE"):
+    # The "W" must survive: without it, a damaged "@SORTED" line (e.g. "@RTE")
+    # could pass for a write confirmation and mark the wrong garment written.
+    if (not parts or len(parts[0]) < 4 or "W" not in parts[0]
+            or not is_subsequence(parts[0], "@WROTE")):
         return None
     clothing_id = parts[1] if len(parts) > 1 and UUID_RE.fullmatch(parts[1]) else None
     uid = parts[2] if len(parts) > 2 and TAG_UID_RE.fullmatch(parts[2]) else None
@@ -223,6 +252,8 @@ def main():
     ready = False        # ESP32 has printed @READY since the port opened
     to_mark = []         # (clothing_id, uid) written to tags, not yet saved
     confirmed = set()    # clothing_ids already queued: the ESP32 confirms 3 times
+    to_log = []          # sorts not yet saved in sort_log
+    sorts_seen = set()   # @SORTED numbers already queued (since the last @READY)
     next_poll = 0.0
     offline_since = 0.0  # when Supabase stopped answering (0 = online)
     last_reminder = 0.0
@@ -237,6 +268,15 @@ def main():
                 line = raw.decode(errors="replace").rstrip("\r")
                 if line == "@READY":
                     ready, sent, next_poll = True, None, 0
+                    sorts_seen.clear()  # the ESP32 restarted and counts from 1 again
+                elif (sorted_m := SORTED_RE.search(line)) or line.startswith("@S"):
+                    # A sort report (damaged copies are dropped; another copy follows).
+                    if sorted_m and sorted_m.group(1) not in sorts_seen:
+                        sorts_seen.add(sorted_m.group(1))
+                        _, _, short_id, decision, rule, ok = sorted_m.groups()
+                        to_log.append((None if short_id == "-" else short_id,
+                                       int(rule), decision, ok == "1"))
+                        next_poll = 0
                 elif (wrote := parse_wrote(line)) is not None:
                     clothing_id, uid = wrote
                     job_id = sent[0] if isinstance(sent, tuple) else None
@@ -287,6 +327,23 @@ def main():
                               "no longer pending, or the key has no UPDATE policy on clothing "
                               "(see src/nfc_station/README.md).")
                     to_mark.pop(0)
+
+                # ---- Save sorts in sort_log
+                while to_log:
+                    short_id, rule, decision, read_ok = to_log[0]
+                    clothing_id = db.find_garment(short_id) if short_id else None
+                    try:
+                        db.log_sort(clothing_id, rule, decision, read_ok)
+                    except urllib.error.HTTPError as e:
+                        if not 400 <= e.code < 500:
+                            raise  # server trouble: keep it and retry
+                        print(f"[bridge] WARNING: Supabase refused the sort_log row "
+                              f"({e.code}: {e.read().decode(errors='replace')[:200]}). Skipping it.")
+                        to_log.pop(0)
+                        continue
+                    print(f"[bridge] sort_log: {short_id or 'unreadable tag'} -> {decision}"
+                          + ("" if clothing_id or not short_id else " (garment not found, saved without it)"))
+                    to_log.pop(0)
 
                 # ---- Send the current job
                 # Normally sent after @READY. If that never arrives (board
