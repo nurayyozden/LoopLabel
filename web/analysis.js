@@ -24,7 +24,7 @@ const SYNONYMS = {
 
 // Saved with each fibre prediction (see supabase/prediction.sql). Increase it
 // when the parsing rules or SYNONYMS change, to compare accuracy before/after.
-export const PARSER_VERSION = "parser-4";
+export const PARSER_VERSION = "parser-5";
 
 const WORD_TO_CODE = new Map();
 for (const [code, words] of Object.entries(SYNONYMS)) {
@@ -39,11 +39,21 @@ export function normalise(text) {
     .normalize("NFD").replace(/[̀-ͯ]/g, "")   // strip accents
     .toUpperCase()
     .replace(/(\d)O(?=\s*%)/g, "$10")                   // OCR: "6O%" -> "60%"
+    .replace(/\b([0-9SOIB]{1,3})[Z%]\s*([A-Z]{2,})/g, fixMisreadNumber) // OCR: "SSZACRYLIC" -> "55% ACRYLIC"
     .replace(/(\d)\s*%+[.,:;]*/g, "$1% ")                // "60%%", "95%." -> "60% ", "95% "
     .replace(/\b(\d{1,3}) ?CL\b/g, "$1%")                // OCR: "60CL" -> "60%" (% misread)
     .replace(/\b(\d{1,3}) ?- ?(?=[A-Z]{4})/g, "$1% ")    // OCR: "100-COTON" -> "100% COTON"
     .replace(/\s+/g, " ")
     .trim();
+}
+
+// Text recognition reads digits as look-alike letters (5 -> S, 0 -> O,
+// 1 -> I, 8 -> B) and "%" as "Z", e.g. "55% ACRYLIC" -> "SSZACRYLIC". Only
+// fixed right in front of a fibre name, so "SIZE" or "BOZEMAN" stay as they are.
+const LOOKALIKE_DIGITS = { S: "5", O: "0", I: "1", B: "8" };
+function fixMisreadNumber(match, number, word) {
+  if (!lookupFibre(word)) return match;
+  return number.replace(/[SOIB]/g, (c) => LOOKALIKE_DIGITS[c]) + "% " + word;
 }
 
 /**
