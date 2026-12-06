@@ -136,10 +136,14 @@ function renderKpis(s, versions) {
     note: g.pending ? `${fmt(g.pending)} waiting for a tag` : `${fmt(g.total)} saved in total` }];
   for (const m of ["garment_type", "fibres", "colour"]) {
     const v = latest(versions, m);
-    tiles.push(v
-      ? { label: `${modelName(m)} correct`, value: `${pct(v.correct, v.total)}%`,
-          note: `${fmt(v.correct)} of ${fmt(v.total)}, current version` }
-      : { label: `${modelName(m)} correct`, value: "–", note: "No guesses yet" });
+    // Accuracy when the model gave an answer: a crash isn't a right or wrong
+    // answer, so it is reported next to it, not counted as a miss.
+    const answered = v ? v.correct + v.wrong : 0;
+    tiles.push(answered
+      ? { label: `${modelName(m)} correct`, value: `${pct(v.correct, answered)}%`,
+          note: `${fmt(v.correct)} of ${fmt(answered)} answers` +
+            (v.crashed ? ` · ${fmt(v.crashed)} crash${v.crashed === 1 ? "" : "es"}` : "") + ", current version" }
+      : { label: `${modelName(m)} correct`, value: "–", note: v ? "Only crashes so far" : "No guesses yet" });
   }
   $("kpis").replaceChildren(...tiles.map((t) => el("div", {}, [
     el("p", { class: "kpi-label", text: t.label }),
@@ -178,11 +182,11 @@ function renderVersions(versions) {
   $("accuracy-current").replaceChildren(...current.map((v) => outcomeRow(modelName(v.model), v.note, v)));
   fitSegmentLabels();
 
-  table("versions-table", ["Model", "Version", "Correct", "Wrong", "Crashed", "Total", "% correct"], [
-    ...all.map((v) => [modelName(v.model), "All versions", v.correct, v.wrong, v.crashed, v.total, `${pct(v.correct, v.total)}%`]),
-    ...versions.map((v) => [modelName(v.model), v.model_version, v.correct, v.wrong, v.crashed, v.total,
-      `${pct(v.correct, v.total)}%`]),
-  ], [2, 3, 4, 5, 6]);
+  const pcts = (v) => [`${pct(v.correct, v.correct + v.wrong)}%`, `${pct(v.correct, v.total)}%`];
+  table("versions-table", ["Model", "Version", "Correct", "Wrong", "Crashed", "Total", "% correct of answers", "% correct overall"], [
+    ...all.map((v) => [modelName(v.model), "All versions", v.correct, v.wrong, v.crashed, v.total, ...pcts(v)]),
+    ...versions.map((v) => [modelName(v.model), v.model_version, v.correct, v.wrong, v.crashed, v.total, ...pcts(v)]),
+  ], [2, 3, 4, 5, 6, 7]);
 }
 
 // One labelled bar: correct / wrong / crashed as shares of all guesses.
@@ -198,7 +202,9 @@ function outcomeRow(name, note, v) {
   return el("div", { class: "vrow" }, [
     el("div", { class: "vrow-head" }, [
       el("span", { class: "ver" }, [el("strong", { text: name }), ` · ${note}`]),
-      el("span", { class: "n", text: `${pct(v.correct, v.total)}% correct · ${v.total}` }),
+      el("span", { class: "n", text: v.crashed
+        ? `${pct(v.correct, v.correct + v.wrong)}% when it answered · ${pct(v.correct, v.total)}% overall · ${v.total}`
+        : `${pct(v.correct, v.total)}% correct · ${v.total}` }),
     ]),
     el("div", { class: "stack" }, segs),
   ]);
