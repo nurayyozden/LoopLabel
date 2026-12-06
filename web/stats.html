@@ -29,11 +29,16 @@
       <!-- 1. Every model version -->
       <section class="block">
         <span class="num">Accuracy</span>
-        <h2>How each model version did</h2>
+        <h2>How the models did</h2>
         <p class="hint">Every guess, checked against what was saved after review.
           A new version is a changed model, prompt or setting.</p>
         <div class="legend" id="outcome-legend"></div>
-        <div id="versions"></div>
+        <h3>Since the beginning</h3>
+        <p class="hint">All versions together.</p>
+        <div id="accuracy-all"></div>
+        <h3>Current version</h3>
+        <p class="hint">Only the version of each model in use now.</p>
+        <div id="accuracy-current"></div>
         <details class="table-view"><summary>Show as table</summary><div id="versions-table"></div></details>
       </section>
 
@@ -46,23 +51,23 @@
         <details class="table-view"><summary>Show as table</summary><div id="confusion-table"></div></details>
       </section>
 
+      <!-- 2b. Colour confusion -->
+      <section class="block">
+        <span class="num">Colour</span>
+        <h2>What colour it guessed vs what it was</h2>
+        <p class="hint" id="colour-sub"></p>
+        <div id="colour-confusion"></div>
+        <details class="table-view"><summary>Show as table</summary><div id="colour-table"></div></details>
+      </section>
+
       <!-- 3. Crashes -->
       <section class="block">
         <span class="num">Crashes</span>
         <h2>Why a model failed to run</h2>
         <p class="hint">Times a model crashed on the phone instead of giving an answer, all versions.</p>
+        <p class="hint" id="crashes-note"></p>
         <div id="crashes"></div>
         <details class="table-view"><summary>Show as table</summary><div id="crashes-table"></div></details>
-      </section>
-
-      <!-- 4. Trend -->
-      <section class="block">
-        <span class="num">Over time</span>
-        <h2>Share correct, day by day</h2>
-        <p class="hint">All versions together, per model.</p>
-        <div class="legend" id="trend-legend"></div>
-        <div id="trend"></div>
-        <details class="table-view"><summary>Show as table</summary><div id="trend-table"></div></details>
       </section>
 
       <!-- 5. What was tagged -->
@@ -75,6 +80,20 @@
         <p class="hint">In garment equivalents: a 60% cotton, 40% polyester shirt adds 0.6 to cotton and 0.4 to polyester.</p>
         <div id="fibres"></div>
         <details class="table-view"><summary>Show as table</summary><div id="collection-table"></div></details>
+      </section>
+
+      <!-- 6. Sorting -->
+      <section class="block">
+        <span class="num">Sorting</span>
+        <h2>Feedstock for mechanical recycling</h2>
+        <p class="hint">A garment is feedstock if it is one colour and at least 80% cotton,
+          95% acrylic or 80% wool. The station tips feedstock right and everything
+          else left; with the composition unknown it stays level for a manual check.</p>
+        <div class="legend" id="sort-legend"></div>
+        <div id="sorting"></div>
+        <h3>Why garments weren't feedstock</h3>
+        <div id="sort-reasons"></div>
+        <details class="table-view"><summary>Show as table</summary><div id="sorting-table"></div></details>
       </section>
 
       <p class="hint" id="updated"></p>

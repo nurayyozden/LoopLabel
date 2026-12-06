@@ -2,11 +2,14 @@
 //
 // The numbers come from one database function, looplabel_stats()
 // (supabase/stats.sql), which returns totals only. The page never reads the
-// prediction rows themselves. Charts are plain HTML/SVG, no chart library.
+// prediction rows themselves. The sorting chart also reads the garments and
+// sort_log, which the website key may read anyway. Charts are plain HTML/SVG,
+// no chart library.
 //
 // Open stats.html?demo to see the page with made-up numbers.
 
 import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
+import { COLOUR_GROUPS } from "./analysis.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -25,6 +28,8 @@ const OUTCOMES = [
 const RAMP = ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"];
 
 const modelName = (m) => MODELS[m]?.name ?? m;
+const COLOUR_NAMES = new Map([...COLOUR_GROUPS.map((c) => [c.code, c.name]), ["none", "No answer"]]);
+const colourName = (code) => COLOUR_NAMES.get(code) ?? code;
 const pct = (a, b) => (b ? Math.round((100 * a) / b) : 0);
 const fmt = (n) => Number(n).toLocaleString("en-GB", { maximumFractionDigits: 1 });
 
@@ -34,11 +39,14 @@ async function main() {
   try {
     const demo = new URLSearchParams(location.search).has("demo")
       || SUPABASE_URL.includes("YOUR-");
-    const stats = demo ? demoStats() : await fetchStats();
+    const [stats, sorting] = demo
+      ? [demoStats(), demoSorting()]
+      : await Promise.all([fetchStats(), fetchSorting().catch((err) => ({ error: err }))]);
     // Shown before drawing: the charts measure the space they have.
     $("status").hidden = true;
     $("content").hidden = false;
     render(stats);
+    renderSorting(sorting);
     if (demo) {
       $("status").hidden = false;
       $("status").textContent = "Demo: made-up numbers, not your data.";
@@ -65,19 +73,43 @@ async function fetchStats() {
   return res.json();
 }
 
+// Every saved garment with its fibres, and every sort the station logged.
+async function fetchSorting() {
+  const base = `${SUPABASE_URL.replace(/\/$/, "")}/rest/v1`;
+  const get = async (path) => {
+    const res = await fetch(`${base}/${path}`, { headers: { apikey: SUPABASE_KEY } });
+    if (!res.ok) throw new Error(`${res.status} ${(await res.text()).slice(0, 200)}`);
+    return res.json();
+  };
+  const [garments, sorts] = await Promise.all([
+    get("clothing?select=colour,fibre_unknown,garment_fibre(percentage,fibre(code))"),
+    get("sort_log?select=decision,read_ok"),
+  ]);
+  return {
+    garments: garments.map((g) => ({
+      colour: g.colour,
+      unknown: g.fibre_unknown,
+      fibres: (g.garment_fibre || []).map((f) => ({ code: f.fibre?.code, pct: Number(f.percentage) })),
+    })),
+    sorts,
+  };
+}
+
 function render(s) {
   const versions = s.versions.map((v) => ({ ...v, ...num(v, ["correct", "wrong", "crashed", "total"]) }));
   renderKpis(s, versions);
   renderVersions(versions);
-  renderConfusion(s.confusion, versions);
-  renderCrashes(s.crashes);
-  renderTrend(s.daily);
+  renderConfusion(s.confusion, versions, { model: "garment_type", noun: "type",
+    ids: { sub: "confusion-sub", grid: "confusion", table: "confusion-table" } });
+  renderConfusion(s.colour_confusion || [], versions, { model: "colour", noun: "colour", name: colourName,
+    ids: { sub: "colour-sub", grid: "colour-confusion", table: "colour-table" } });
+  renderCrashes(s.crashes, Number(s.crashes_restored) || 0);
   let width = innerWidth, timer;
   addEventListener("resize", () => {
     if (innerWidth === width) return; // phones fire resize when scrolling
     width = innerWidth;
     clearTimeout(timer);
-    timer = setTimeout(() => { renderTrend(s.daily); fitSegmentLabels(); }, 150);
+    timer = setTimeout(fitSegmentLabels, 150);
   });
   renderCollection(s.categories, s.fibres, s.garments);
   $("updated").textContent = `Updated ${new Date(s.generated_at).toLocaleString("en-GB",
@@ -102,7 +134,7 @@ function renderKpis(s, versions) {
   const g = num(s.garments, ["total", "written", "pending"]);
   const tiles = [{ label: "Garments tagged", value: fmt(g.written),
     note: g.pending ? `${fmt(g.pending)} waiting for a tag` : `${fmt(g.total)} saved in total` }];
-  for (const m of ["garment_type", "fibres"]) {
+  for (const m of ["garment_type", "fibres", "colour"]) {
     const v = latest(versions, m);
     tiles.push(v
       ? { label: `${modelName(m)} correct`, value: `${pct(v.correct, v.total)}%`,
@@ -124,35 +156,52 @@ function renderVersions(versions) {
   $("outcome-legend").replaceChildren(...OUTCOMES.map((o) =>
     el("span", {}, [el("i", { style: `background:${o.colour}` }), o.name])));
 
-  if (!versions.length) return empty("versions", "No guesses recorded yet.");
-  const groups = MODEL_ORDER.filter((m) => versions.some((v) => v.model === m))
+  if (!versions.length) {
+    empty("accuracy-all", "No guesses recorded yet.");
+    $("accuracy-current").replaceChildren();
+    return;
+  }
+  const models = MODEL_ORDER.filter((m) => versions.some((v) => v.model === m))
     .concat([...new Set(versions.map((v) => v.model))].filter((m) => !MODEL_ORDER.includes(m)));
 
-  $("versions").replaceChildren(...groups.map((m) => el("div", { class: "model-group" }, [
-    el("p", { class: "model-name", text: modelName(m) }),
-    ...versions.filter((v) => v.model === m).map((v) => {
-      const segs = OUTCOMES.filter((o) => v[o.key] > 0).map((o) => {
-        const seg = el("div", { class: `seg ${o.key}`, tabindex: "0",
-          style: `flex:${v[o.key]} 1 0;background:${o.colour}`,
-          "aria-label": `${o.name}: ${v[o.key]} of ${v.total} (${pct(v[o.key], v.total)}%)` });
-        seg.dataset.share = `${pct(v[o.key], v.total)}%`;
-        tip(seg, () => [`${pct(v[o.key], v.total)}%`, `${o.name}: ${v[o.key]} of ${v.total}`, v.model_version]);
-        return seg;
-      });
-      return el("div", { class: "vrow" }, [
-        el("div", { class: "vrow-head" }, [
-          el("span", { class: "ver", text: v.model_version }),
-          el("span", { class: "n", text: `${pct(v.correct, v.total)}% correct · ${v.total}` }),
-        ]),
-        el("div", { class: "stack" }, segs),
-      ]);
-    }),
-  ])));
+  // Since the beginning: every version of a model added together.
+  const all = models.map((m) => {
+    const vs = versions.filter((v) => v.model === m);
+    const sum = (k) => vs.reduce((n, v) => n + v[k], 0);
+    return { model: m, correct: sum("correct"), wrong: sum("wrong"), crashed: sum("crashed"), total: sum("total"),
+      note: `${vs.length} version${vs.length === 1 ? "" : "s"}` };
+  });
+  // The current version of each model: the one used most recently.
+  const current = models.map((m) => ({ ...latest(versions, m), note: latest(versions, m).model_version }));
+
+  $("accuracy-all").replaceChildren(...all.map((v) => outcomeRow(modelName(v.model), v.note, v)));
+  $("accuracy-current").replaceChildren(...current.map((v) => outcomeRow(modelName(v.model), v.note, v)));
   fitSegmentLabels();
 
-  table("versions-table", ["Model", "Version", "Correct", "Wrong", "Crashed", "Total", "% correct"],
-    versions.map((v) => [modelName(v.model), v.model_version, v.correct, v.wrong, v.crashed, v.total,
-      `${pct(v.correct, v.total)}%`]), [2, 3, 4, 5, 6]);
+  table("versions-table", ["Model", "Version", "Correct", "Wrong", "Crashed", "Total", "% correct"], [
+    ...all.map((v) => [modelName(v.model), "All versions", v.correct, v.wrong, v.crashed, v.total, `${pct(v.correct, v.total)}%`]),
+    ...versions.map((v) => [modelName(v.model), v.model_version, v.correct, v.wrong, v.crashed, v.total,
+      `${pct(v.correct, v.total)}%`]),
+  ], [2, 3, 4, 5, 6]);
+}
+
+// One labelled bar: correct / wrong / crashed as shares of all guesses.
+function outcomeRow(name, note, v) {
+  const segs = OUTCOMES.filter((o) => v[o.key] > 0).map((o) => {
+    const seg = el("div", { class: `seg ${o.key}`, tabindex: "0",
+      style: `flex:${v[o.key]} 1 0;background:${o.colour}`,
+      "aria-label": `${name}, ${o.name}: ${v[o.key]} of ${v.total} (${pct(v[o.key], v.total)}%)` });
+    seg.dataset.share = `${pct(v[o.key], v.total)}%`;
+    tip(seg, () => [`${pct(v[o.key], v.total)}%`, `${o.name}: ${v[o.key]} of ${v.total}`, `${name} · ${note}`]);
+    return seg;
+  });
+  return el("div", { class: "vrow" }, [
+    el("div", { class: "vrow-head" }, [
+      el("span", { class: "ver" }, [el("strong", { text: name }), ` · ${note}`]),
+      el("span", { class: "n", text: `${pct(v.correct, v.total)}% correct · ${v.total}` }),
+    ]),
+    el("div", { class: "stack" }, segs),
+  ]);
 }
 
 // A share is printed inside its segment only where it fits.
@@ -168,15 +217,17 @@ function fitSegmentLabels() {
 // 2. Garment type: guessed vs actual
 // ---------------------------------------------------------------
 
-function renderConfusion(rows, versions) {
-  const v = latest(versions, "garment_type");
+// What a model guessed vs what was saved, as a grid. `ids` names the page's
+// elements; `name` turns a stored value into the word shown (e.g. BLU -> Blue).
+function renderConfusion(rows, versions, { model, ids, noun, name = (x) => x }) {
+  const v = latest(versions, model);
   const data = rows.filter((r) => v && r.model_version === v.model_version)
-    .map((r) => ({ ...r, n: Number(r.n) }));
+    .map((r) => ({ ...r, n: Number(r.n), final: name(r.final), predicted: name(r.predicted) }));
   if (!data.length) {
-    $("confusion-sub").textContent = "";
-    return empty("confusion", "No garment-type guesses yet.");
+    $(ids.sub).textContent = "";
+    return empty(ids.grid, `No ${noun} guesses yet.`);
   }
-  $("confusion-sub").textContent = `Current version (${v.model_version}). Rows are the real type, ` +
+  $(ids.sub).textContent = `Current version (${v.model_version}). Rows are the real ${noun}, ` +
     "columns the model's guess; the diagonal is where it was right.";
 
   const counts = new Map();
@@ -213,9 +264,9 @@ function renderConfusion(rows, versions) {
   const scale = el("div", { class: "scale" }, [
     "fewer", el("span", { class: "scale-bar" }, RAMP.map((c) => el("i", { style: `background:${c}` }))), "more",
   ]);
-  $("confusion").replaceChildren(el("div", { class: "confusion-wrap" }, [grid]), scale);
+  $(ids.grid).replaceChildren(el("div", { class: "confusion-wrap" }, [grid]), scale);
 
-  table("confusion-table", ["Real type", "Guessed", "Garments", "Right?"],
+  table(ids.table, [`Real ${noun}`, "Guessed", "Garments", "Right?"],
     data.sort((a, b) => b.n - a.n).map((r) => [r.final, r.predicted, r.n, r.final === r.predicted ? "Yes" : "No"]), [2]);
 }
 
@@ -223,123 +274,35 @@ function renderConfusion(rows, versions) {
 // 3. Crashes
 // ---------------------------------------------------------------
 
-function renderCrashes(rows) {
+function renderCrashes(rows, restored) {
   const byCause = new Map();
   for (const r of rows) {
-    const k = `${r.model}|${r.cause}`;
-    const e = byCause.get(k) || { model: r.model, cause: r.cause, n: 0, versions: new Set() };
+    const k = `${r.model}|${r.cause}|${!!r.probable}`;
+    const e = byCause.get(k) || { model: r.model, cause: r.cause, probable: !!r.probable, n: 0, versions: new Set() };
     e.n += Number(r.n);
     e.versions.add(r.model_version);
     byCause.set(k, e);
   }
-  const data = [...byCause.values()].sort((a, b) => b.n - a.n);
+  const data = [...byCause.values()].sort((a, b) => a.probable - b.probable || b.n - a.n);
+  const confirmed = data.filter((d) => !d.probable).reduce((n, d) => n + d.n, 0);
+  const probable = data.filter((d) => d.probable).reduce((n, d) => n + d.n, 0);
+  const notes = [`${confirmed} crash${confirmed === 1 ? "" : "es"} with an error recorded.`];
+  if (probable) notes.push(`${probable} probable (striped): the label reader returned no text and no error;` +
+    " until 5 Dec its library hid its own errors this way. These count as wrong in the accuracy chart.");
+  if (restored) notes.push(`${restored} recorded crash${restored === 1 ? " was" : "es were"} restored from exports after the garments were deleted.`);
+  notes.push("Crashes before 26 Nov, when logging began, aren't included.");
+  $("crashes-note").textContent = notes.join(" ");
   if (!data.length) return empty("crashes", "No crashes recorded.");
   rankedBars("crashes", data.map((d) => ({
-    label: d.cause, sub: modelName(d.model), value: d.n, text: String(d.n),
-    tip: [`${d.n} crash${d.n === 1 ? "" : "es"}`, `${modelName(d.model)}: ${d.cause}`,
-      [...d.versions].join(", ")],
+    label: d.cause, sub: `${modelName(d.model)}${d.probable ? " · probable" : ""}`, value: d.n, text: String(d.n),
+    tip: [`${d.n} ${d.probable ? "probable crash" : "crash"}${d.n === 1 ? "" : "es"}`,
+      `${modelName(d.model)}: ${d.cause}`, [...d.versions].join(", ")],
   })));
-  table("crashes-table", ["Model", "Cause", "Versions", "Crashes"],
-    data.map((d) => [modelName(d.model), d.cause, [...d.versions].join(", "), d.n]), [3]);
-}
-
-// ---------------------------------------------------------------
-// 4. Share correct per day
-// ---------------------------------------------------------------
-
-function renderTrend(rows) {
-  const days = [...new Set(rows.map((r) => r.day))].sort();
-  const models = MODEL_ORDER.filter((m) => rows.some((r) => r.model === m));
-  $("trend-legend").replaceChildren(...models.map((m) =>
-    el("span", {}, [el("i", { class: "line", style: `background:${MODELS[m].colour}` }), modelName(m)])));
-  if (days.length < 2) {
-    $("trend-legend").replaceChildren();
-    return empty("trend", "The trend appears once there are guesses from at least two days.");
-  }
-  const value = new Map(rows.map((r) => [`${r.model}|${r.day}`,
-    { p: pct(Number(r.correct), Number(r.total)), n: Number(r.total), c: Number(r.correct) }]));
-
-  // Drawn at the real width, so text stays at its real size on a phone.
-  const W = Math.max(300, $("trend").clientWidth || 680), H = W < 500 ? 240 : 300;
-  const L = 40, R = 92, T = 12, B = 34;
-  const x = (i) => L + (days.length === 1 ? 0 : (i / (days.length - 1)) * (W - L - R));
-  const y = (p) => T + (1 - p / 100) * (H - T - B);
-  const NS = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(NS, "svg");
-  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", "Share of guesses correct per day, per model. The same numbers are in the table below.");
-  const add = (tag, attrs, text) => {
-    const n = document.createElementNS(NS, tag);
-    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
-    if (text != null) n.textContent = text;
-    svg.append(n);
-    return n;
-  };
-  for (const p of [0, 25, 50, 75, 100]) {
-    add("line", { x1: L, x2: W - R, y1: y(p), y2: y(p), stroke: p ? "var(--grid)" : "var(--axis)", "stroke-width": 1 });
-    add("text", { x: L - 8, y: y(p) + 4, "text-anchor": "end" }, `${p}%`);
-  }
-  const step = Math.max(1, Math.ceil(days.length / 6));
-  days.forEach((d, i) => {
-    if (i % step && i !== days.length - 1) return;
-    add("text", { x: x(i), y: H - 10, "text-anchor": "middle" },
-      new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short" }));
+  $("crashes").querySelectorAll(".hbar-fill").forEach((fill, i) => {
+    fill.classList.add(data[i].probable ? "probable" : "crash");
   });
-  const ends = [];
-  for (const m of models) {
-    const pts = days.map((d, i) => [i, value.get(`${m}|${d}`)]).filter(([, v]) => v);
-    if (!pts.length) continue;
-    add("path", { d: pts.map(([i, v], k) => `${k ? "L" : "M"}${x(i)},${y(v.p)}`).join(""),
-      fill: "none", stroke: MODELS[m].colour, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" });
-    const [li, lv] = pts[pts.length - 1];
-    add("circle", { cx: x(li), cy: y(lv.p), r: 4, fill: MODELS[m].colour, stroke: "#fff", "stroke-width": 2 });
-    ends.push({ m, y: y(lv.p), x: x(li), p: lv.p });
-  }
-  // End labels, nudged apart a little if two lines finish close together.
-  ends.sort((a, b) => a.y - b.y);
-  for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 16);
-  for (const e of ends) add("text", { x: e.x + 10, y: e.y + 4, class: "end-label" }, `${MODELS[e.m]?.short ?? e.m} ${e.p}%`);
-
-  // Crosshair: snaps to the nearest day and lists every model.
-  const cross = add("line", { y1: T, y2: H - B, stroke: "var(--axis)", "stroke-width": 1, visibility: "hidden" });
-  const hit = add("rect", { x: L, y: T, width: W - L - R, height: H - T - B, fill: "transparent", tabindex: "0" });
-  let focusIndex = days.length - 1;
-  const show = (i, evt) => {
-    cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");
-    const date = new Date(`${days[i]}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
-    showTip(evt, [date, ...models.map((m) => {
-      const v = value.get(`${m}|${days[i]}`);
-      return { colour: MODELS[m].colour, text: v ? `${v.p}%  ${modelName(m)} (${v.c}/${v.n})` : `–  ${modelName(m)}` };
-    })]);
-  };
-  const nearest = (evt) => {
-    const box = svg.getBoundingClientRect();
-    const px = ((evt.clientX - box.left) / box.width) * W;
-    let best = 0;
-    days.forEach((_, i) => { if (Math.abs(x(i) - px) < Math.abs(x(best) - px)) best = i; });
-    return best;
-  };
-  hit.addEventListener("pointermove", (e) => show(nearest(e), e));
-  hit.addEventListener("pointerdown", (e) => show(nearest(e), e));
-  hit.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); hideTip(); });
-  hit.addEventListener("focus", () => show(focusIndex, null));
-  hit.addEventListener("blur", () => { cross.setAttribute("visibility", "hidden"); hideTip(); });
-  hit.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowLeft") focusIndex = Math.max(0, focusIndex - 1);
-    else if (e.key === "ArrowRight") focusIndex = Math.min(days.length - 1, focusIndex + 1);
-    else return;
-    e.preventDefault();
-    show(focusIndex, null);
-  });
-  $("trend").className = "trend";
-  $("trend").replaceChildren(svg);
-
-  table("trend-table", ["Day", ...models.map(modelName)],
-    days.map((d) => [d, ...models.map((m) => {
-      const v = value.get(`${m}|${d}`);
-      return v ? `${v.p}% (${v.c}/${v.n})` : "–";
-    })]), models.map((_, i) => i + 1));
+  table("crashes-table", ["Model", "Cause", "Confirmed?", "Versions", "Crashes"],
+    data.map((d) => [modelName(d.model), d.cause, d.probable ? "Probable" : "Yes", [...d.versions].join(", "), d.n]), [4]);
 }
 
 // ---------------------------------------------------------------
@@ -365,6 +328,82 @@ function renderCollection(categories, fibres, garments) {
     ...cats.map((c) => ["Garment type", c.name, c.n, ""]),
     ...fibs.map((f) => ["Fibre", `${f.name} (${f.code})`, f.garments, fmt(f.share)]),
   ], [2, 3]);
+}
+
+// ---------------------------------------------------------------
+// 6. Sorting: mechanical-recycling feedstock
+// ---------------------------------------------------------------
+
+const DIRECTIONS = [
+  { key: "right", name: "Feedstock (right)", colour: "var(--right)" },
+  { key: "left",  name: "Not feedstock (left)", colour: "var(--left)" },
+  { key: "level", name: "Manual check (level)", colour: "var(--level)" },
+];
+// The same rule as the station (decide() in src/nfc_station/main.cpp).
+const FEEDSTOCK_FIBRES = [["CO", 80], ["PAN", 95], ["WO", 80]];
+
+function sortGarment(g) {
+  if (g.colour === "MLT") return { dir: "left", reason: "Multicoloured" };
+  if (g.unknown || !g.fibres.length) return { dir: "level", reason: "Composition unknown" };
+  if (FEEDSTOCK_FIBRES.some(([code, min]) => g.fibres.some((f) => f.code === code && f.pct >= min))) {
+    return { dir: "right" };
+  }
+  return { dir: "left", reason: "Under 80% cotton, 95% acrylic or 80% wool" };
+}
+
+function renderSorting(data) {
+  $("sort-legend").replaceChildren(...DIRECTIONS.map((d) =>
+    el("span", {}, [el("i", { style: `background:${d.colour}` }), d.name])));
+  if (data.error) {
+    $("sort-reasons").replaceChildren();
+    return empty("sorting", `Couldn't load the garments: ${data.error.message || data.error}`);
+  }
+  const results = data.garments.map(sortGarment);
+  const saved = Object.fromEntries(DIRECTIONS.map((d) => [d.key, results.filter((r) => r.dir === d.key).length]));
+  // A tag the station couldn't read stays level too.
+  const sorted = Object.fromEntries(DIRECTIONS.map((d) => [d.key,
+    data.sorts.filter((s) => (s.read_ok ? s.decision : "level") === d.key).length]));
+  const unread = data.sorts.filter((s) => !s.read_ok).length;
+
+  const rows = [
+    { label: "Every saved garment", note: "if sorted by the rule", counts: saved },
+    { label: "Sorted at the station", note: unread ? `${unread} tag${unread === 1 ? "" : "s"} unreadable, kept level` : "from sort_log", counts: sorted },
+  ];
+  $("sorting").replaceChildren(...rows.map((r) => {
+    const total = DIRECTIONS.reduce((n, d) => n + r.counts[d.key], 0);
+    const head = el("div", { class: "vrow-head" }, [
+      el("span", { class: "ver", text: `${r.label} (${r.note})` }),
+      el("span", { class: "n", text: total ? `${r.counts.right} of ${total} feedstock` : "none yet" }),
+    ]);
+    if (!total) return el("div", { class: "vrow" }, [head]);
+    const segs = DIRECTIONS.filter((d) => r.counts[d.key] > 0).map((d) => {
+      const n = r.counts[d.key];
+      const seg = el("div", { class: `seg ${d.key}`, tabindex: "0",
+        style: `flex:${n} 1 0;background:${d.colour}`,
+        "aria-label": `${d.name}: ${n} of ${total} (${pct(n, total)}%)` });
+      seg.dataset.share = String(n);
+      tip(seg, () => [`${n} garment${n === 1 ? "" : "s"}`, d.name, `${pct(n, total)}% of ${r.label.toLowerCase()}`]);
+      return seg;
+    });
+    return el("div", { class: "vrow" }, [head, el("div", { class: "stack" }, segs)]);
+  }));
+  fitSegmentLabels();
+
+  const reasons = new Map();
+  for (const r of results) if (r.dir === "left") reasons.set(r.reason, (reasons.get(r.reason) || 0) + 1);
+  const reasonList = [...reasons].sort((a, b) => b[1] - a[1]);
+  if (reasonList.length) {
+    rankedBars("sort-reasons", reasonList.map(([reason, n]) => ({ label: reason, value: n, text: String(n),
+      tip: [`${n} garment${n === 1 ? "" : "s"}`, reason] })));
+    for (const fill of $("sort-reasons").querySelectorAll(".hbar-fill")) fill.style.background = "var(--left)";
+  } else empty("sort-reasons", "Every garment so far is feedstock.");
+
+  table("sorting-table", ["", "Feedstock (right)", "Not feedstock (left)", "Manual check (level)", "Total"],
+    [
+      ...rows.map((r) => [r.label, r.counts.right, r.counts.left, r.counts.level,
+        r.counts.right + r.counts.left + r.counts.level]),
+      ...reasonList.map(([reason, n]) => [`Left because: ${reason}`, "", n, "", ""]),
+    ], [1, 2, 3, 4]);
 }
 
 // ---------------------------------------------------------------
@@ -445,6 +484,20 @@ addEventListener("scroll", hideTip, { passive: true });
 // Made-up numbers for stats.html?demo
 // ---------------------------------------------------------------
 
+function demoSorting() {
+  const g = (colour, fibres, unknown = false) => ({ colour, unknown,
+    fibres: fibres.map(([code, pct]) => ({ code, pct })) });
+  return {
+    garments: [
+      ...Array(14).fill(g("BLU", [["CO", 100]])), ...Array(4).fill(g("GRY", [["WO", 85], ["PA", 15]])),
+      ...Array(9).fill(g("BLK", [["CO", 60], ["PES", 40]])), ...Array(6).fill(g("MLT", [["CO", 100]])),
+      ...Array(8).fill(g("RED", [["PES", 100]])), ...Array(3).fill(g("BLK", [], true)),
+    ],
+    sorts: [...Array(9).fill({ decision: "right", read_ok: true }), ...Array(6).fill({ decision: "left", read_ok: true }),
+      { decision: "level", read_ok: false }],
+  };
+}
+
 function demoStats() {
   const day = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
   const conf = (ver, list) => list.map(([predicted, final, n]) => ({ model_version: ver, predicted, final, n }));
@@ -467,12 +520,12 @@ function demoStats() {
       { model: "fibres", model_version: "ppocr-v5-latin-mobile+parser-3", cause: "Ran out of memory", n: 7 },
       { model: "garment_type", model_version: V1, cause: "Ran out of memory", n: 5 },
       { model: "fibres", model_version: "ppocr-v5-latin-mobile+parser-3", cause: "Failed while loading the label reader", n: 1 },
+      { model: "fibres", model_version: "ppocr-v5-latin-mobile+parser-3", cause: "Returned no text", probable: true, n: 3 },
     ],
-    daily: [9, 8, 7, 6, 4, 3, 2, 1, 0].flatMap((d, i) => [
-      { day: day(d), model: "garment_type", total: 5, correct: [3, 3, 4, 3, 4, 5, 4, 5, 5][i] },
-      { day: day(d), model: "fibres", total: 5, correct: [2, 2, 3, 2, 3, 4, 4, 4, 5][i] },
-      { day: day(d), model: "colour", total: 5, correct: [4, 4, 4, 3, 4, 4, 5, 4, 4][i] },
-    ]),
+    crashes_restored: 4,
+    colour_confusion: [["BLK","BLK",9],["BLU","BLU",5],["NVY","NVY",4],["WHT","WHT",4],["GRY","GRY",5],["PNK","PNK",3],["RED","RED",3],["BGE","BGE",4],
+      ["NVY","BLK",3],["GRY","WHT",2],["WHT","PNK",2],["BLK","BLU",1],["BGE","MLT",1]]
+      .map(([predicted, final, n]) => ({ model_version: "kmeans4-v1", predicted, final, n })),
     categories: [{ name: "T-shirt", n: 10 }, { name: "Jeans", n: 9 }, { name: "Dress", n: 6 }, { name: "Sweater", n: 6 }, { name: "Skirt", n: 5 }, { name: "Trousers", n: 4 }, { name: "Shirt", n: 3 }, { name: "Jacket", n: 3 }],
     fibres: [
       { code: "CO", name: "Cotton", garments: 31, share: 24.6 }, { code: "PES", name: "Polyester", garments: 18, share: 9.8 },

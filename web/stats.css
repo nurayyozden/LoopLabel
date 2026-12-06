@@ -2,6 +2,7 @@
    Chart colours were checked for colour-blind separation:
      outcomes  correct #2340c8 · wrong #f2a600 · crashed #ec4647
      models    garment type #2340c8 · colour #f47230 · care label #00b894
+     sorting   right #2340c8 · left #f47230 · level #8a8a8a (neutral on purpose)
    Every chart also has a "Show as table" view, so nothing relies on colour. */
 
 .stats {
@@ -31,11 +32,10 @@ h3 { font-size: 20px; font-weight: 800; margin: 28px 0 12px; }
 .legend i.line { height: 3px; width: 18px; border-radius: 2px; }
 
 /* Stacked outcome bars */
-.model-group { margin-bottom: 24px; }
-.model-name { font-weight: 600; font-size: 17px; margin: 0 0 10px; }
 .vrow { margin-bottom: 14px; }
 .vrow-head { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--muted); margin-bottom: 6px; }
 .vrow-head .ver { overflow-wrap: anywhere; }
+.vrow-head .ver strong { color: var(--ink); font-weight: 600; font-size: 16px; }
 .vrow-head .n { flex: none; font-variant-numeric: tabular-nums; }
 .stack { display: flex; gap: 2px; height: 24px; }
 .seg {
@@ -45,6 +45,9 @@ h3 { font-size: 20px; font-weight: 800; margin: 28px 0 12px; }
 }
 .seg:last-child { border-radius: 0 4px 4px 0; }
 .seg.wrong { color: #0b0b0b; }
+/* Sorting: right = feedstock, left = not, level = manual check */
+.stats { --right: #2340c8; --left: #f47230; --level: #8a8a8a; }
+.seg.left, .seg.level { color: #0b0b0b; }
 .seg:hover, .seg:focus-visible, .hbar-fill:hover, .hbar-fill:focus-visible, .cell:hover, .cell:focus-visible { filter: brightness(1.12); outline: 2px solid var(--ink); outline-offset: 1px; }
 
 /* Ranked horizontal bars */
@@ -54,6 +57,12 @@ h3 { font-size: 20px; font-weight: 800; margin: 28px 0 12px; }
 .hbar-track { display: flex; align-items: center; gap: 8px; }
 .hbar-fill { height: 24px; background: var(--correct); border-radius: 0 4px 4px 0; min-width: 2px; }
 .hbar-value { font-size: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Crashes: confirmed solid, probable striped (pattern, not colour alone) */
+.hbar-fill.crash { background: var(--crashed); }
+.hbar-fill.probable {
+  background: repeating-linear-gradient(135deg, var(--crashed) 0 4px, #f9c6c6 4px 8px);
+}
 
 /* Confusion grid */
 .confusion-wrap { overflow-x: auto; }
@@ -71,11 +80,6 @@ h3 { font-size: 20px; font-weight: 800; margin: 28px 0 12px; }
 .scale { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 14px; color: var(--muted); }
 .scale-bar { display: flex; gap: 2px; }
 .scale-bar i { width: 22px; height: 12px; border-radius: 2px; }
-
-/* Trend chart */
-.trend svg { display: block; width: 100%; height: auto; overflow: visible; }
-.trend text { font: 13px "Work Sans", sans-serif; fill: var(--muted); }
-.trend .end-label { fill: var(--ink); font-size: 13px; font-weight: 600; }
 
 /* Tables */
 .table-view { margin-top: 20px; }

@@ -201,6 +201,7 @@ async function analyse() {
   } catch (err) {
     console.warn("Garment type detection failed", err);
     typeError = describeError(err, state.garmentFile);
+    typeError.logged = logCrashNow("garment_type", classifierVersion(), typeError);
     if (isOutOfMemory(err)) state.modelsOutOfMemory = true;
   }
 
@@ -215,6 +216,7 @@ async function analyse() {
     } catch (err) {
       console.warn("Text recognition failed", err);
       labelError = describeError(err, state.labelFile);
+      labelError.logged = logCrashNow("fibres", `${LABEL_READER_VERSION}+${PARSER_VERSION}`, labelError);
       if (isOutOfMemory(err)) state.modelsOutOfMemory = true;
     }
   }
@@ -418,12 +420,33 @@ async function save() {
   }
 }
 
+// Records a model crash straight away, not when the garment is saved, so a
+// crash still counts if the garment is never saved (the person gives up, or
+// iOS reloads the tab). The row has no garment and final = "not saved".
+// Needs supabase/crash_history.sql; until that has run the insert is refused,
+// and the crash is recorded with the garment instead (recordPredictions).
+// Resolves to true once the row is saved.
+function logCrashNow(model, model_version, error) {
+  if (!CONFIGURED) return Promise.resolve(false);
+  return db.from("prediction").insert({
+    clothing_id: null, model, model_version, predicted: "none", final: "not saved",
+    details: { error: { ...error }, logged: "when the model failed" }, // a copy, taken now
+  }).then(({ error: e }) => {
+    if (e) console.warn("Couldn't record the crash yet; it is saved with the garment instead", e);
+    return !e;
+  }, () => false);
+}
+
 // Saves each model's guess next to what was finally chosen, one row per
 // model, in the `prediction` table (see supabase/prediction.sql). A failure is
 // only logged: it must never get in the way of tagging the garment.
 async function recordPredictions(clothingId, checked) {
   const p = state.predictions;
   if (!p) return;
+  // Crashes already recorded by logCrashNow aren't saved a second time.
+  const typeLogged = p.typeError ? await p.typeError.logged : false;
+  const labelLogged = p.labelError ? await p.labelError.logged : false;
+  const clean = (e) => { if (!e) return e; const { logged, ...rest } = e; return rest; };
   const rows = [];
   const row = (model, model_version, predicted, final, extra = {}) =>
     rows.push({ clothing_id: clothingId, model, model_version, predicted, final, ...extra });
@@ -440,13 +463,13 @@ async function recordPredictions(clothingId, checked) {
       },
       embedding: embedding.map((x) => Math.round(x * 1e6) / 1e6),
     });
-  } else if (p.typeError) {
-    row("garment_type", classifierVersion(), "none", finalName, { details: { error: p.typeError } });
+  } else if (p.typeError && !typeLogged) {
+    row("garment_type", classifierVersion(), "none", finalName, { details: { error: clean(p.typeError) } });
   }
 
   row("colour", COLOUR_VERSION, p.colour ?? "none", checked.colour);
 
-  if (p.fibres) {
+  if (p.fibres && !labelLogged) {
     row("fibres", `${LABEL_READER_VERSION}+${PARSER_VERSION}`,
       formatFibres(p.fibres.fibres) || "none",
       checked.unknown ? "unknown" : formatFibres(checked.fibres), {
@@ -455,7 +478,7 @@ async function recordPredictions(clothingId, checked) {
           parsed_total: p.fibres.total,
           unrecognised_words: p.fibres.unknownWords,
           assumed_100: p.fibres.assumed || undefined,
-          error: p.labelError ?? undefined,
+          error: clean(p.labelError) ?? undefined,
         },
       });
   }
