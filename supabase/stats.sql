@@ -21,10 +21,18 @@ set search_path = public
 as $$
 with p as (
   select model, model_version, predicted, final, correct, created_at,
+         coalesce(details ? 'restored', false) as details_restored,
          case when details ? 'error' then 'crashed'
               when correct then 'correct'
               else 'wrong' end as outcome,
-         details -> 'error' as err
+         details -> 'error' as err,
+         -- Before the fix of 5 Dec 2026 (commit 75159f9) the label reader's
+         -- library hid its own errors and returned no text, so a crash looked
+         -- like an empty label. Such rows are listed as probable crashes; the
+         -- accuracy numbers still count them as wrong.
+         (model = 'fibres' and not coalesce(details ? 'error', false)
+          and coalesce(details ->> 'ocr_text', '') = ''
+          and created_at < '2026-12-05 23:05+00') as probable_crash
   from prediction
 )
 select jsonb_build_object(
@@ -60,17 +68,33 @@ select jsonb_build_object(
       where model = 'garment_type' and outcome <> 'crashed'
       group by model_version, predicted, final) c), '[]'),
 
-  -- why models crashed: a short cause, never the raw error or phone details
+  -- colour: what was detected vs what was saved
+  'colour_confusion', coalesce((
+    select jsonb_agg(c)
+    from (
+      select model_version, predicted, final, count(*) as n
+      from p
+      where model = 'colour' and outcome <> 'crashed'
+      group by model_version, predicted, final) c), '[]'),
+
+  -- why models crashed: a short cause, never the raw error or phone details.
+  -- "probable": no error was recorded, but the label reader returned no text.
   'crashes', coalesce((
-    select jsonb_agg(c order by c.n desc)
+    select jsonb_agg(c order by c.probable, c.n desc)
     from (
       select model, model_version,
-             case when err ->> 'message' ilike '%out of memory%' then 'Ran out of memory'
+             case when probable_crash then 'Returned no text'
+                  when err ->> 'message' ilike '%out of memory%' then 'Ran out of memory'
                   when err ->> 'stage' is not null then 'Failed while ' || (err ->> 'stage')
                   else 'Other error' end as cause,
-             count(*) as n
-      from p where outcome = 'crashed'
-      group by 1, 2, 3) c), '[]'),
+             probable_crash as probable,
+             count(*) as n,
+             min(created_at) as first_seen
+      from p where outcome = 'crashed' or probable_crash
+      group by 1, 2, 3, 4) c), '[]'),
+
+  -- crash records put back from exports after their garments were deleted
+  'crashes_restored', (select count(*) from p where outcome = 'crashed' and details_restored),
 
   -- per day, for a trend once there are a few days of data
   'daily', coalesce((

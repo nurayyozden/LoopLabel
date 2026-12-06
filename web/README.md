@@ -107,7 +107,11 @@ Then, in the Supabase Table Editor:
   can see whether a change helped.
 
 When a model fails on the phone (instead of just guessing wrong), the error
-is saved in that row's `details -> 'error'`: the message, the step it failed
+is saved straight away, even if the garment is never saved (a row with no
+garment and `final = 'not saved'`; needs
+[`supabase/crash_history.sql`](../supabase/crash_history.sql), which also
+stops a deleted garment from taking its predictions with it). The error is in
+the row's `details -> 'error'`: the message, the step it failed
 at (loading the model, preparing the photo, reading it), the photo's size and
 the browser. To list them, run in the SQL Editor:
 
@@ -169,7 +173,7 @@ opening the site in a new one frees the most memory.
 
 `stats.html` shows charts of how the models are doing: correct / wrong /
 crashed per model version, the garment-type confusion grid, crash causes,
-accuracy per day, and what has been tagged. It reads one database function,
+what has been tagged, and how many garments are mechanical-recycling feedstock. It reads one database function,
 `looplabel_stats()`, which returns totals only (never single rows), so the
 prediction table stays private. Set it up once by running
 `supabase/stats.sql` in the Supabase SQL Editor. `stats.html?demo` shows the

@@ -11,3 +11,6 @@ src/nfc_station/secrets.h
 
 # Python virtual environment for tools/
 .venv/
+
+# Restores of private data (label text, phone details): never commit
+supabase/private/
