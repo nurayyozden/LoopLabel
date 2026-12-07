@@ -39,6 +39,8 @@
 #include <PN532_I2C.h>
 #include <PN532.h>
 #include <ESP32Servo.h>
+#include <Preferences.h>
+#include <esp_system.h>
 
 #include "secrets.h"
 #include "ntag.h"
@@ -50,7 +52,7 @@
 
 // ---- Settings ---------------------------------------------------
 enum Mode { MODE_WRITE, MODE_SORT, MODE_TEST };
-const Mode START_MODE = MODE_WRITE;
+const Mode START_MODE = MODE_WRITE;  // first start only: after that it starts in the last mode used
 
 // Write mode
 const bool USE_WIFI = false;          // false = jobs come over USB from tools/usb_bridge.py
@@ -75,6 +77,10 @@ static_assert(ANGLE_LEFT >= 0 && ANGLE_RIGHT <= 180,
               "ANGLE_LEVEL leaves no room to tilt TILT_DEG each way (servo range is 0-180): "
               "re-mount the servo horn so the platform is flat nearer 90");
 const unsigned long TILT_HOLD_MS = 1500;
+// The servo moves 1 degree every SERVO_STEP_MS instead of jumping. A jump
+// draws a big burst of current, which can drop the supply voltage enough to
+// restart the ESP32 (it then came back in WRITE mode and stopped sorting).
+const unsigned long SERVO_STEP_MS = 8;
 
 
 // Test mode
@@ -82,6 +88,7 @@ const unsigned long TEST_EVERY_MS = 500;  // one read attempt this often
 
 // All modes
 const unsigned long TAG_GONE_MS = 1000;  // tag must be away this long before it counts again
+const unsigned long NFC_CHECK_MS = 5000; // how often to check the PN532 still answers
 // -----------------------------------------------------------------
 
 PN532_I2C pn532i2c(Wire);
@@ -89,6 +96,8 @@ PN532 nfc(pn532i2c);
 Servo servo;
 
 Mode mode = START_MODE;
+Preferences prefs;  // remembers the mode across restarts and power cuts
+int servoAngle = ANGLE_LEVEL;
 
 // Tag debounce
 uint8_t lastUid[7];
@@ -147,6 +156,36 @@ void initNFC() {
   Serial.println("ERROR: PN532 not found. Check its wiring and I2C switches; "
                  "restarting in 5 s (unplug the USB cable to power-cycle it if this repeats).");
   delay(5000);
+  ESP.restart();
+}
+
+// After a power dip (e.g. the servo moving) the PN532 can stop answering
+// while the ESP32 keeps running, so no tag is ever seen again. This checks
+// it now and then and sets it up again if it has gone quiet.
+void checkNFC() {
+  static unsigned long lastCheckMs = 0;
+  if (millis() - lastCheckMs < NFC_CHECK_MS) return;
+  lastCheckMs = millis();
+  if (nfc.getFirmwareVersion()) return;
+
+  Serial.println("PN532 stopped answering - setting it up again");
+  for (int attempt = 1; attempt <= 5; attempt++) {
+    recoverI2CBus();
+    Wire.begin();
+    Wire.setClock(100000);
+    delay(200);
+    nfc.begin();
+    if (nfc.getFirmwareVersion()) {
+      nfc.SAMConfig();
+      nfc.setPassiveActivationRetries(0x10);
+      Serial.println("NFC ready again");
+      lastUidLen = 0;
+      return;
+    }
+    delay(500);
+  }
+  Serial.println("ERROR: PN532 still not answering, restarting");
+  delay(500);
   ESP.restart();
 }
 
@@ -250,6 +289,7 @@ void checkModeInput() {
     // WRITE keeps the debounce, so a tag left lying there is never
     // overwritten with the next garment by accident.
     if (mode != MODE_WRITE) lastUidLen = 0;
+    prefs.putUChar("mode", (uint8_t)mode);
     announceMode();
   }
 }
@@ -462,6 +502,16 @@ Decision decide(const String& text) {
   return GO_LEFT;
 }
 
+// Moves the servo gradually (see SERVO_STEP_MS).
+void moveServo(int target) {
+  int step = (target > servoAngle) ? 1 : -1;
+  while (servoAngle != target) {
+    servoAngle += step;
+    servo.write(servoAngle);
+    delay(SERVO_STEP_MS);
+  }
+}
+
 void tilt(Decision d) {
   if (d == STAY_LEVEL) {
     Serial.println("  -> stay level (needs manual check)");
@@ -469,9 +519,9 @@ void tilt(Decision d) {
   }
   int angle = (d == GO_LEFT) ? ANGLE_LEFT : ANGLE_RIGHT;
   Serial.printf("  -> tilt %s (%d deg)\n", d == GO_LEFT ? "LEFT" : "RIGHT", angle);
-  servo.write(angle);
+  moveServo(angle);
   delay(TILT_HOLD_MS);
-  servo.write(ANGLE_LEVEL);
+  moveServo(ANGLE_LEVEL);
 }
 
 // Tells the bridge about a sort, which it saves in Supabase's sort_log:
@@ -559,6 +609,25 @@ void setup() {
   servo.attach(SERVO_PIN, 500, 2400);
   servo.write(ANGLE_LEVEL);
 
+  // A restart caused by the supply voltage dropping (usually the servo
+  // drawing too much current) is shown with 10 quick blinks, so it can be
+  // seen without the serial monitor.
+  esp_reset_reason_t why = esp_reset_reason();
+  if (why == ESP_RST_BROWNOUT) {
+    Serial.println("\nWARNING: restarted because the supply voltage dropped (brownout). "
+                   "Check the servo's power wiring; a 470-1000 uF capacitor across it helps.");
+    for (int i = 0; i < 10; i++) {
+      digitalWrite(MODE_LED_PIN, HIGH); delay(80);
+      digitalWrite(MODE_LED_PIN, LOW);  delay(80);
+    }
+  } else if (why == ESP_RST_PANIC || why == ESP_RST_TASK_WDT || why == ESP_RST_INT_WDT) {
+    Serial.printf("\nWARNING: restarted after a crash (reset reason %d)\n", (int)why);
+  }
+
+  prefs.begin("station", false);
+  mode = (Mode)prefs.getUChar("mode", (uint8_t)START_MODE);
+  if (mode > MODE_TEST) mode = START_MODE;
+
   initNFC();
   if (USE_WIFI) initWiFi();
   else Serial.println("USB mode: jobs come from tools/usb_bridge.py");
@@ -570,6 +639,7 @@ void setup() {
 
 void loop() {
   checkModeInput();
+  checkNFC();
   if (mode == MODE_WRITE) loopWrite();
   else if (mode == MODE_TEST) loopTest();
   else loopSort();

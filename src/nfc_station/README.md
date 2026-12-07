@@ -4,12 +4,20 @@ One ESP32 + PN532 firmware with two modes:
 
 | Mode | What it does |
 | --- | --- |
-| **WRITE** (start-up default) | Picks the oldest garment the website saved (`tag_status = 'pending'`), writes its compact record to a blank NTAG, reads it back, then sets `tag_status = 'written'` and `tag_uid`. The website then shows "Tag written ✓". |
+| **WRITE** (default on the first start) | Picks the oldest garment the website saved (`tag_status = 'pending'`), writes its compact record to a blank NTAG, reads it back, then sets `tag_status = 'written'` and `tag_uid`. The website then shows "Tag written ✓". |
 | **SORT** | Same as `src/nfc_reader`: reads a tag and tilts the platform LEFT / RIGHT / LEVEL. |
 | **TEST** | Checks reading range: tries to read the tag twice a second and prints `OK` (data read), `ID` (tag found, data not read) or `--` (no tag). No servo, and one tag can be read again and again, e.g. to test through the box's wood. |
 
 Switch between WRITE and SORT with the **BOOT** button on the board, or type
 `w` / `s` / `t` in the serial monitor or the USB bridge (115200 baud).
+The station remembers the last mode, so after a restart or a power cut it
+comes back in the same mode.
+
+If the blue LED blinks quickly 10 times at start-up, the ESP32 restarted
+because the supply voltage dropped (usually the servo drawing too much
+current): check the servo's power wiring and add a 470–1000 µF capacitor
+across its supply. The station also checks every 5 s that the PN532 still
+answers, and sets it up again if it has stopped.
 
 ## Files
 
