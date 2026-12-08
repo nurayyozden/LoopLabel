@@ -370,6 +370,7 @@ void pollQueue() {
   }
 }
 
+// writes the tag!!!!!
 void loopWrite() {
   if (USE_WIFI && needMark) {
     static unsigned long lastTryMs = 0;
@@ -480,6 +481,7 @@ int fibrePct(const String& s, const char* code) {
   return (a < 0) ? 0 : s.substring(a + key.length()).toInt();
 }
 
+// applies the recycling logic!!!
 Decision decide(const String& text) {
   String col = jsonString(text, "col");
   if (col.equalsIgnoreCase("MLT")) {
@@ -512,6 +514,7 @@ void moveServo(int target) {
   }
 }
 
+// tilting the platform!!!!
 void tilt(Decision d) {
   if (d == STAY_LEVEL) {
     Serial.println("  -> stay level (needs manual check)");
