@@ -1,0 +1,3 @@
+rule_id,parameter,condition,direction,active
+7,feedstock,monocolour and (cotton >= 80% or acrylic >= 95% or wool >= 80%); disruptors assumed removed,right,true
+8,feedstock,"multicoloured, or below the fibre thresholds",left,true

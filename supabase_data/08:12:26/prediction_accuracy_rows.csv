@@ -1,0 +1,6 @@
+model,model_version,guesses,correct,percent_correct,first_seen,last_seen
+colour,kmeans4-v1,43,29,67.4,2026-11-25 22:40:53.842074+00,2026-12-05 22:50:31.047467+00
+fibres,ppocr-v5-latin-mobile@1280px+parser-4,31,14,45.2,2026-11-26 23:37:07.438082+00,2026-12-05 22:50:31.047467+00
+fibres,ppocr-v5-latin-mobile@2000px+parser-3,5,0,0.0,2026-11-26 22:39:23.54099+00,2026-11-26 23:26:38.9805+00
+fibres,ppocr-v5-latin-mobile@2000px+parser-2,10,5,50.0,2026-11-25 22:40:53.842074+00,2026-11-26 21:42:08.077216+00
+garment_type,marqo-fashionCLIP/prompts-56e204c1,46,32,69.6,2026-11-25 22:40:53.842074+00,2026-12-05 22:50:31.047467+00
